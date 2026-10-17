@@ -129,6 +129,31 @@ ol#beyond {
 ol#beyond li { display: flex; justify-content: space-between; gap: 12px; min-width: 0; }
 ol#beyond li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 ol#beyond li span:last-child { color: var(--muted); flex: none; }
+.search { position: relative; flex-wrap: nowrap; }
+#q {
+  font: 400 14px/1 var(--display);
+  padding: 9px 10px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--fg);
+  flex: 1 1 auto; min-width: 0;
+}
+#q.active { border-color: var(--accent); }
+/* Opens upwards over the radar, so the phone keyboard can't cover it. */
+#results {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); z-index: 5;
+  margin: 0; padding: 4px; list-style: none;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / .18);
+  font: 400 14px/1.3 var(--display);
+}
+#results li {
+  display: flex; justify-content: space-between; gap: 12px;
+  padding: 8px; border-radius: 5px; cursor: pointer; min-width: 0;
+}
+#results li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#results li span:last-child { font: 400 12px/1.6 var(--mono); color: var(--muted); flex: none; }
+#results li small { color: var(--muted); }
+#results li[aria-selected="true"] { background: var(--water); }
+#results .empty { color: var(--muted); cursor: default; }
 footer { font: 400 10px/1.3 var(--mono); color: var(--muted); }
 footer a { color: inherit; }
 </style>
@@ -148,6 +173,13 @@ footer a { color: inherit; }
   </div>
 
   <section class="controls">
+    <div class="row search">
+      <input id="q" type="search" placeholder="Find a place…" aria-label="Find a place" autocomplete="off" enterkeyhint="search"
+        role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+      <button id="face" hidden>Face it</button>
+      <button id="clear-q" hidden aria-label="Stop finding">✕</button>
+      <ul id="results" role="listbox" hidden></ul>
+    </div>
     <div class="row">
       <button id="compass" aria-pressed="false">Use compass</button>
       <label for="minpop">over<select id="minpop">
@@ -163,7 +195,7 @@ footer a { color: inherit; }
     </div>
     <div id="status" class="one-line">Asking for your location…</div>
     <details open>
-      <summary>Further along this line</summary>
+      <summary id="list-label">Further along this line</summary>
       <ol id="beyond"></ol>
     </details>
     <footer>City data: <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0), places over 500 people. <span id="small-status">Loading small towns…</span></footer>
@@ -200,6 +232,7 @@ let minPop = 500;
 try { minPop = +localStorage.getItem("minPop") || 500; } catch {}
 let byDistance = [];       // cities sorted by distance from `here`
 let compassOn = false;
+let found = null;          // the place picked in search, or null when just pointing
 
 function setHere(lat, lon, label) {
   here = { lat, lon };
@@ -219,15 +252,33 @@ function setHere(lat, lon, label) {
 
 const angDiff = (a, b) => ((a - b + 540) % 360) - 180;
 
-function inCone() {
+function inCone(center = heading, maxD = Infinity, limit = 30) {
   const out = [];
   for (const c of byDistance) {
-    if (c.pop >= minPop && Math.abs(angDiff(c.b, heading)) <= cone) {
+    if (c.d >= maxD) break;
+    if (c !== found && c.pop >= minPop && Math.abs(angDiff(c.b, center)) <= cone) {
       out.push(c);
-      if (out.length >= 30) break;
+      if (out.length >= limit) break;
     }
   }
   return out;
+}
+
+// Landmarks toward the picked place: the biggest place in each stretch of the route,
+// with stretches spaced like the radar's log scale so the list spans the whole way.
+let wayCache = { key: "", list: [] };
+function onTheWay() {
+  // Depends only on the place, position and filters, not on where you point, so turning stays cheap.
+  const key = [found.name, found.cc, found.d, cone, minPop].join("|");
+  if (wayCache.key === key) return wayCache.list;
+  const all = inCone(found.b, found.d, Infinity), bands = 12, best = new Array(bands);
+  const span = Math.log(Math.max(2, found.d));
+  for (const c of all) {
+    const i = Math.min(bands - 1, Math.floor(bands * Math.log(Math.max(1, c.d)) / span));
+    if (!best[i] || c.pop > best[i].pop) best[i] = c;
+  }
+  wayCache = { key, list: best.filter(Boolean) };
+  return wayCache.list;
 }
 
 const fmtKm = (d) => d < 10 ? d.toFixed(1) + " km" : Math.round(d).toLocaleString("en-US").replace(/,/g, " ") + " km";
@@ -249,13 +300,23 @@ function fitCity() {
   }
 }
 function update() {
-  $("heading-label").textContent = `Pointing ${Math.round(heading)}° ${point(heading)}`;
-  if (!here) return;
-  const hits = inCone();
+  let label = `Pointing ${Math.round(heading)}° ${point(heading)}`;
+  if (!here) { $("heading-label").textContent = label; return; }
+  let hits;
+  if (found) {
+    // Find mode: the readout follows the picked place, the list shows what lies on the way.
+    const turn = angDiff(found.b, heading);
+    label += Math.abs(turn) <= cone ? " · it's ahead" : ` · turn ${Math.abs(Math.round(turn))}° ${turn > 0 ? "right" : "left"}`;
+    hits = [found, ...onTheWay()];
+  } else {
+    hits = inCone();
+  }
+  $("heading-label").textContent = label;
   target = hits[0] || null;
-  const key = hits.map((c) => c.name + c.cc).join("|");
+  const key = (found ? "find:" : "") + hits.map((c) => c.name + c.cc).join("|");
   if (key !== lastKey) {
     lastKey = key;
+    $("list-label").textContent = found ? "On the way there" : "Further along this line";
     if (target) {
       $("city").textContent = target.name;
       fitCity();
@@ -274,6 +335,12 @@ function update() {
       li.append(a, b);
       return li;
     }));
+    if (hits.length < 2) {
+      const li = document.createElement("li");
+      li.textContent = found ? `No other places within ±${cone}° on the way.` : `Nothing else within ±${cone}° of this line.`;
+      li.style.color = "var(--muted)";
+      ol.append(li);
+    }
   }
   $("dist").textContent = target ? fmtKm(target.d) : "–";
   $("brg").textContent = target ? `${target.b.toFixed(1)}°` : "–";
@@ -313,7 +380,8 @@ function draw() {
   // Cone wedge out to the edge.
   ctx.fillStyle = accent; ctx.globalAlpha = 0.14;
   ctx.beginPath(); ctx.moveTo(cx, cy);
-  ctx.arc(cx, cy, rad, ang(heading - cone), ang(heading + cone)); ctx.closePath(); ctx.fill();
+  const wedge = found ? found.b : heading;
+  ctx.arc(cx, cy, rad, ang(wedge - cone), ang(wedge + cone)); ctx.closePath(); ctx.fill();
   ctx.globalAlpha = 1;
 
   // Distance rings.
@@ -365,11 +433,26 @@ function draw() {
   if (target) {
     const r = rOf(target.d), a = ang(target.b);
     const x = cx + r * Math.cos(a), y = cy + r * Math.sin(a);
-    ctx.lineWidth = 2; ctx.strokeStyle = accent;
-    ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.stroke();
-    ctx.fillStyle = fg; ctx.font = `500 12px ${css("--display")}`;
-    ctx.textAlign = x > cx ? "right" : "left"; ctx.textBaseline = "middle";
-    ctx.fillText(target.name, x + (x > cx ? -11 : 11), y);
+    if (found) {
+      // Dashed bearing line out to the picked place, and a solid marker on it.
+      ctx.strokeStyle = fg; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(x, y); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = accent;
+      ctx.beginPath(); ctx.moveTo(x, y - 7); ctx.lineTo(x + 7, y); ctx.lineTo(x, y + 7); ctx.lineTo(x - 7, y); ctx.closePath(); ctx.fill();
+    } else {
+      ctx.lineWidth = 2; ctx.strokeStyle = accent;
+      ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.stroke();
+    }
+    // Label on a backing so it stays readable over dense dots.
+    ctx.font = `500 12px ${css("--display")}`;
+    const right = x > cx, tw = ctx.measureText(target.name).width;
+    const lx = right ? x - 11 - tw : x + 11;
+    ctx.fillStyle = css("--bg"); ctx.globalAlpha = 0.85;
+    ctx.fillRect(lx - 3, y - 9, tw + 6, 18);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = fg; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.fillText(target.name, lx, y);
   }
 
   // You.
@@ -495,6 +578,105 @@ $("minpop").addEventListener("change", (e) => {
   lastKey = ""; update();
 });
 $("cone").addEventListener("input", (e) => { cone = +e.target.value; $("cone-val").textContent = cone; lastKey = ""; update(); });
+
+// --- find a place -------------------------------------------------------
+const fold = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+let foldedUpTo = 0;
+function search(text) {
+  // Fold names lazily, and again for the small towns once they arrive.
+  for (; foldedUpTo < cities.length; foldedUpTo++) cities[foldedUpTo].k = fold(cities[foldedUpTo].name);
+  // "kerava, fin" narrows by country name or code.
+  const [qn, qc = ""] = fold(text).split(",").map((t) => t.trim());
+  if (!qn) return [];
+  const countryOk = (c) => !qc || c.cc.toLowerCase() === qc || fold(countries[c.cc] || "").startsWith(qc);
+  const starts = [], within = [];
+  // Cities are stored biggest first, so the first matches are the likeliest.
+  for (const c of cities) {
+    if (c.k.startsWith(qn) || c.k.includes(" " + qn) || c.k.includes("-" + qn)) {
+      if (countryOk(c)) starts.push(c);
+      if (starts.length >= 8) break;
+    } else if (within.length < 8 && c.k.includes(qn) && countryOk(c)) within.push(c);
+  }
+  return starts.concat(within).slice(0, 8);
+}
+
+const q = $("q"), results = $("results");
+let options = [], selected = 0;
+function showResults() {
+  options = search(q.value);
+  selected = 0;
+  if (!q.value.trim()) { closeResults(); return; }
+  results.replaceChildren(...(options.length ? options.map((c, i) => {
+    const li = document.createElement("li");
+    li.id = "opt-" + i; li.setAttribute("role", "option");
+    li.setAttribute("aria-selected", String(i === selected));
+    const a = document.createElement("span"), small = document.createElement("small"), b = document.createElement("span");
+    small.textContent = ", " + (countries[c.cc] || c.cc);
+    a.append(c.name, small);
+    b.textContent = here ? fmtKm(c.d) : "";
+    li.append(a, b);
+    li.addEventListener("pointerdown", (e) => { e.preventDefault(); pick(c); });
+    return li;
+  }) : [Object.assign(document.createElement("li"), { className: "empty", textContent: "No place by that name" })]));
+  results.hidden = false;
+  q.setAttribute("aria-expanded", "true");
+}
+function closeResults() {
+  results.hidden = true;
+  q.setAttribute("aria-expanded", "false");
+  q.removeAttribute("aria-activedescendant");
+}
+function moveSelection(step) {
+  if (!options.length) return;
+  selected = (selected + step + options.length) % options.length;
+  results.querySelectorAll("li").forEach((li, i) => li.setAttribute("aria-selected", String(i === selected)));
+  q.setAttribute("aria-activedescendant", "opt-" + selected);
+}
+function pick(c) {
+  found = c;
+  q.value = `${c.name}, ${countries[c.cc] || c.cc}`;
+  q.classList.add("active");
+  q.blur();
+  closeResults();
+  $("face").hidden = $("clear-q").hidden = false;
+  lastKey = ""; update();
+}
+function clearFind() {
+  found = null;
+  q.value = "";
+  q.classList.remove("active");
+  closeResults();
+  $("face").hidden = $("clear-q").hidden = true;
+  lastKey = ""; update();
+}
+q.addEventListener("input", showResults);
+q.addEventListener("focus", () => { if (found) q.select(); else if (q.value) showResults(); });
+q.addEventListener("blur", closeResults);
+q.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") { e.preventDefault(); moveSelection(1); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); moveSelection(-1); }
+  else if (e.key === "Enter") { e.preventDefault(); if (options[selected]) pick(options[selected]); }
+  else if (e.key === "Escape") { closeResults(); if (found) q.value = `${found.name}, ${countries[found.cc] || found.cc}`; }
+});
+$("clear-q").addEventListener("click", clearFind);
+
+// Swing the dial round to face the picked place.
+let swing = 0;
+$("face").addEventListener("click", () => {
+  if (!found) return;
+  if (compassOn) setCompass(false);
+  const from = heading, delta = angDiff(found.b, heading);
+  const ms = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : Math.min(700, 200 + Math.abs(delta) * 3);
+  const t0 = performance.now(), id = ++swing;
+  const step = (now) => {
+    if (id !== swing || drag) return;
+    const t = ms ? Math.min(1, (now - t0) / ms) : 1;
+    heading = (from + delta * (1 - (1 - t) ** 3) + 360) % 360;
+    update();
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+});
 
 new ResizeObserver(requestDraw).observe(wrap);
 window.addEventListener("resize", fitCity);
