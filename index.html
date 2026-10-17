@@ -60,22 +60,24 @@ body {
   text-transform: uppercase;
   color: var(--muted);
 }
+/* Everything around the radar keeps a fixed height, so the radar never resizes while you turn. */
+.one-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #city {
   font-weight: 800;
-  font-size: clamp(30px, 9vw, 46px);
-  line-height: 1.02;
-  text-wrap: balance;
-  overflow-wrap: anywhere;
+  font-size: clamp(30px, 9vw, 46px); /* fitCity() shrinks this for long names */
+  height: 1.1em;
+  line-height: 1.1;
   margin: 2px 0 0;
 }
-#country { font-size: 17px; color: var(--muted); }
+#country { font-size: 17px; line-height: 1.4; height: 1.4em; color: var(--muted); }
 .stats {
-  display: flex; flex-wrap: wrap; gap: 4px 16px;
-  font: 500 14px/1.3 var(--mono);
+  display: flex; flex-wrap: nowrap; gap: 14px; overflow: hidden; white-space: nowrap;
+  font: 500 13px/1.3 var(--mono);
   font-variant-numeric: tabular-nums;
   margin-top: 4px;
 }
-.stats b { color: var(--accent); font-weight: 500; }
+.stats b { color: var(--accent); font-weight: 500; display: inline-block; text-align: left; }
+#dist { min-width: 8ch; } #brg { min-width: 6ch; } #off { min-width: 5ch; }
 .radar-wrap {
   flex: 1 1 auto;
   min-height: 220px;
@@ -114,13 +116,13 @@ input[type="text"] {
   border: 1px solid var(--line); background: var(--panel); color: var(--fg);
   width: 13em; min-width: 0; flex: 1 1 10em;
 }
-#status { font: 400 12px/1.35 var(--mono); color: var(--muted); }
+#status { font: 400 12px/1.35 var(--mono); color: var(--muted); height: 1.35em; }
 #status.warn { color: var(--accent); }
 details { font: 400 13px/1.4 var(--mono); }
 summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 ol#beyond {
   margin: 6px 0 0; padding: 0; list-style: none;
-  max-height: 15vh; overflow: auto;
+  height: calc(6 * 1.4em + 5 * 2px); overflow: auto; align-content: start;
   display: grid; gap: 2px;
   font-variant-numeric: tabular-nums;
 }
@@ -135,9 +137,9 @@ footer a { color: inherit; }
 <div class="app">
   <section class="readout" aria-live="polite">
     <div class="eyebrow" id="heading-label">Pointing 0° N</div>
-    <h1 id="city">Loading cities…</h1>
-    <div id="country">&nbsp;</div>
-    <div class="stats"><span>dist <b id="dist">–</b></span><span>bearing <b id="brg">–</b></span><span>off-axis <b id="off">–</b></span></div>
+    <h1 id="city" class="one-line">Loading cities…</h1>
+    <div id="country" class="one-line">&nbsp;</div>
+    <div class="stats"><span>dist <b id="dist">–</b></span><span>bearing <b id="brg">–</b></span><span>off <b id="off">–</b></span></div>
   </section>
 
   <div class="radar-wrap" id="radar">
@@ -159,7 +161,7 @@ footer a { color: inherit; }
       <button id="set-where">Set</button>
       <button id="locate">Locate me</button>
     </div>
-    <div id="status">Asking for your location…</div>
+    <div id="status" class="one-line">Asking for your location…</div>
     <details open>
       <summary>Further along this line</summary>
       <ol id="beyond"></ol>
@@ -234,6 +236,18 @@ const point = (deg) => COMPASS[Math.round(deg / 22.5) % 16];
 
 // --- rendering ----------------------------------------------------------
 let target = null, lastKey = "";
+// Shrink a long name to fit on one line (down to 55% of the full size, then ellipsis).
+function fitCity() {
+  const el = $("city");
+  el.style.fontSize = el.style.height = el.style.lineHeight = "";
+  const full = parseFloat(getComputedStyle(el).fontSize);
+  const ratio = el.clientWidth / el.scrollWidth;
+  if (ratio < 1) {
+    el.style.fontSize = `${Math.max(full * 0.55, Math.floor(full * ratio))}px`;
+    // Keep the line box at full size so nothing below moves.
+    el.style.height = el.style.lineHeight = `${full * 1.1}px`;
+  }
+}
 function update() {
   $("heading-label").textContent = `Pointing ${Math.round(heading)}° ${point(heading)}`;
   if (!here) return;
@@ -244,10 +258,12 @@ function update() {
     lastKey = key;
     if (target) {
       $("city").textContent = target.name;
+      fitCity();
       $("country").textContent = countries[target.cc] || target.cc;
     } else {
       $("city").textContent = "Open water";
-      $("country").textContent = `No city within ±${cone}° of this line. Widen the cone.`;
+      fitCity();
+      $("country").textContent = `Nothing within ±${cone}°. Widen the cone.`;
     }
     const ol = $("beyond");
     ol.replaceChildren(...hits.slice(1).map((c) => {
@@ -481,6 +497,8 @@ $("minpop").addEventListener("change", (e) => {
 $("cone").addEventListener("input", (e) => { cone = +e.target.value; $("cone-val").textContent = cone; lastKey = ""; update(); });
 
 new ResizeObserver(requestDraw).observe(wrap);
+window.addEventListener("resize", fitCity);
+document.fonts?.ready.then(fitCity);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", requestDraw);
 
 // Start from the sample so the dial is never empty, then try for a real fix.
