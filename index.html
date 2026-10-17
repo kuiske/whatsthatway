@@ -106,7 +106,8 @@ button {
 button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 label { font: 400 12px/1 var(--mono); color: var(--muted); display: flex; align-items: center; gap: 8px; }
-input[type="range"] { accent-color: var(--accent); width: 110px; }
+input[type="range"] { accent-color: var(--accent); width: 90px; }
+select { font: 400 12px/1 var(--mono); padding: 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); }
 input[type="text"] {
   font: 400 13px/1 var(--mono);
   padding: 9px 10px; border-radius: 6px;
@@ -147,6 +148,10 @@ footer a { color: inherit; }
   <section class="controls">
     <div class="row">
       <button id="compass" aria-pressed="false">Use compass</button>
+      <label for="minpop">over<select id="minpop">
+        <option value="500">500</option><option value="5000">5 000</option><option value="15000">15 000</option>
+        <option value="100000">100 000</option><option value="1000000">1 million</option>
+      </select>people</label>
       <label for="cone">cone ±<span id="cone-val">3</span>°<input id="cone" type="range" min="0.5" max="15" step="0.5" value="3"></label>
     </div>
     <div class="row">
@@ -159,7 +164,7 @@ footer a { color: inherit; }
       <summary>Further along this line</summary>
       <ol id="beyond"></ol>
     </details>
-    <footer>City data: <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0), places over 15 000 people.</footer>
+    <footer>City data: <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0), places over 500 people. <span id="small-status">Loading small towns…</span></footer>
   </section>
 </div>
 
@@ -175,17 +180,22 @@ const $ = (id) => document.getElementById(id);
 
 // --- data -------------------------------------------------------------
 const cities = [];
-for (const line of (window.CITIES || "").split("\n")) {
-  const [name, cc, lat, lon, pop] = line.split("\t");
-  if (!name) continue;
-  cities.push({ name, cc, lat: +lat * D2R, lon: +lon * D2R, pop: +pop, d: 0, b: 0 });
+function addCities(text) {
+  for (const line of text.split("\n")) {
+    const [name, cc, lat, lon, pop] = line.split("\t");
+    if (!name) continue;
+    cities.push({ name, cc, lat: +lat * D2R, lon: +lon * D2R, pop: +pop, d: 0, b: 0 });
+  }
 }
+addCities(window.CITIES || "");
 const countries = window.COUNTRIES || {};
 
 // --- state ------------------------------------------------------------
 let here = null;           // {lat, lon} in degrees
 let heading = 0;           // degrees, 0 = north, clockwise
 let cone = 3;
+let minPop = 500;
+try { minPop = +localStorage.getItem("minPop") || 500; } catch {}
 let byDistance = [];       // cities sorted by distance from `here`
 let compassOn = false;
 
@@ -210,7 +220,7 @@ const angDiff = (a, b) => ((a - b + 540) % 360) - 180;
 function inCone() {
   const out = [];
   for (const c of byDistance) {
-    if (Math.abs(angDiff(c.b, heading)) <= cone) {
+    if (c.pop >= minPop && Math.abs(angDiff(c.b, heading)) <= cone) {
       out.push(c);
       if (out.length >= 30) break;
     }
@@ -319,6 +329,7 @@ function draw() {
     ctx.fillStyle = dot;
     for (let i = byDistance.length - 1; i >= 0; i--) {
       const c = byDistance[i];
+      if (c.pop < minPop || (c.pop < 15000 && c.d > 400)) continue;
       const r = rOf(c.d), a = ang(c.b);
       const s = c.pop > 1e6 ? 2.2 : c.pop > 1e5 ? 1.5 : 1;
       ctx.globalAlpha = c.pop > 1e5 ? 0.8 : 0.4;
@@ -456,6 +467,13 @@ function setFromInput() {
 }
 $("set-where").addEventListener("click", setFromInput);
 $("where").addEventListener("keydown", (e) => { if (e.key === "Enter") setFromInput(); });
+$("minpop").value = String(minPop);
+if (!$("minpop").value) { minPop = 500; $("minpop").value = "500"; }
+$("minpop").addEventListener("change", (e) => {
+  minPop = +e.target.value;
+  try { localStorage.setItem("minPop", String(minPop)); } catch {}
+  lastKey = ""; update();
+});
 $("cone").addEventListener("input", (e) => { cone = +e.target.value; $("cone-val").textContent = cone; lastKey = ""; update(); });
 
 new ResizeObserver(requestDraw).observe(wrap);
@@ -464,6 +482,18 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", requestDra
 // Start from the sample so the dial is never empty, then try for a real fix.
 setHere(SAMPLE.lat, SAMPLE.lon, `Showing ${SAMPLE.label} until GPS answers.`);
 locate();
+
+// ~200k towns of 500 to 15 000 people: several MB, so fetch them after the page is up.
+const small = document.createElement("script");
+small.src = "cities-small.js";
+small.onload = () => {
+  addCities(window.SMALL_CITIES || "");
+  delete window.SMALL_CITIES;
+  $("small-status").textContent = "";
+  if (here) { lastKey = ""; setHere(here.lat, here.lon); }
+};
+small.onerror = () => { $("small-status").textContent = "Small towns didn't load; showing places over 15 000."; };
+document.body.append(small);
 </script>
 </body>
 </html>
