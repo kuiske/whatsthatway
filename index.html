@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>What's That Way</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* One-screen instrument: readout on top, radar in the middle, controls at the bottom. */
+:root {
+  --bg: #eef2f4;
+  --panel: #ffffff;
+  --fg: #12232e;
+  --muted: #5b6d78;
+  --line: #c9d4da;
+  --water: #dce7ec;
+  --accent: #e0461f; /* buoy red */
+  --dot: #2b5a73;
+  --display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b1820; --panel: #10222c; --fg: #e4eef2; --muted: #8aa1ad;
+    --line: #23404f; --water: #0f2733; --accent: #ff6a3d; --dot: #7fb3cc;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b1820; --panel: #10222c; --fg: #e4eef2; --muted: #8aa1ad;
+  --line: #23404f; --water: #0f2733; --accent: #ff6a3d; --dot: #7fb3cc;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.4 var(--display);
+  -webkit-tap-highlight-color: transparent;
+}
+.app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 560px;
+  margin: 0 auto;
+  padding-block: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-bottom, 0px));
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.readout { display: grid; gap: 2px; min-width: 0; }
+.eyebrow {
+  font: 500 11px/1 var(--mono);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+#city {
+  font-weight: 800;
+  font-size: clamp(30px, 9vw, 46px);
+  line-height: 1.02;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  margin: 2px 0 0;
+}
+#country { font-size: 17px; color: var(--muted); }
+.stats {
+  display: flex; flex-wrap: wrap; gap: 4px 16px;
+  font: 500 14px/1.3 var(--mono);
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+}
+.stats b { color: var(--accent); font-weight: 500; }
+.radar-wrap {
+  flex: 1 1 auto;
+  min-height: 220px;
+  position: relative;
+  touch-action: none;
+  cursor: grab;
+}
+.radar-wrap:active { cursor: grabbing; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hint {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  text-align: center;
+  font: 400 11px/1.3 var(--mono);
+  color: var(--muted);
+  pointer-events: none;
+}
+.controls { display: grid; gap: 8px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button {
+  font: 500 13px/1 var(--mono);
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--fg);
+  cursor: pointer;
+}
+button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+label { font: 400 12px/1 var(--mono); color: var(--muted); display: flex; align-items: center; gap: 8px; }
+input[type="range"] { accent-color: var(--accent); width: 110px; }
+input[type="text"] {
+  font: 400 13px/1 var(--mono);
+  padding: 9px 10px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--fg);
+  width: 13em; min-width: 0; flex: 1 1 10em;
+}
+#status { font: 400 12px/1.35 var(--mono); color: var(--muted); }
+#status.warn { color: var(--accent); }
+details { font: 400 13px/1.4 var(--mono); }
+summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+ol#beyond {
+  margin: 6px 0 0; padding: 0; list-style: none;
+  max-height: 15vh; overflow: auto;
+  display: grid; gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+ol#beyond li { display: flex; justify-content: space-between; gap: 12px; min-width: 0; }
+ol#beyond li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ol#beyond li span:last-child { color: var(--muted); flex: none; }
+footer { font: 400 10px/1.3 var(--mono); color: var(--muted); }
+footer a { color: inherit; }
+</style>
+</head>
+<body>
+<div class="app">
+  <section class="readout" aria-live="polite">
+    <div class="eyebrow" id="heading-label">Pointing 0° N</div>
+    <h1 id="city">Loading cities…</h1>
+    <div id="country">&nbsp;</div>
+    <div class="stats"><span>dist <b id="dist">–</b></span><span>bearing <b id="brg">–</b></span><span>off-axis <b id="off">–</b></span></div>
+  </section>
+
+  <div class="radar-wrap" id="radar">
+    <canvas id="cv"></canvas>
+    <div class="hint" id="hint">Drag around the dial to turn · or use the compass</div>
+  </div>
+
+  <section class="controls">
+    <div class="row">
+      <button id="compass" aria-pressed="false">Use compass</button>
+      <label for="cone">cone ±<span id="cone-val">3</span>°<input id="cone" type="range" min="0.5" max="15" step="0.5" value="3"></label>
+    </div>
+    <div class="row">
+      <input id="where" type="text" placeholder="lat, lon" aria-label="Your position as latitude, longitude" autocomplete="off">
+      <button id="set-where">Set</button>
+      <button id="locate">Locate me</button>
+    </div>
+    <div id="status">Asking for your location…</div>
+    <details open>
+      <summary>Further along this line</summary>
+      <ol id="beyond"></ol>
+    </details>
+    <footer>City data: <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0), places over 15 000 people.</footer>
+  </section>
+</div>
+
+<script src="cities.js"></script>
+<script>
+"use strict";
+const R = 6371.0088;
+const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+// Ferry somewhere off Saigo, Oki Islands; used until a real fix arrives.
+const SAMPLE = { lat: 36.19, lon: 133.33, label: "sample position near Saigo, Oki Islands" };
+
+const $ = (id) => document.getElementById(id);
+
+// --- data -------------------------------------------------------------
+const cities = [];
+for (const line of (window.CITIES || "").split("\n")) {
+  const [name, cc, lat, lon, pop] = line.split("\t");
+  if (!name) continue;
+  cities.push({ name, cc, lat: +lat * D2R, lon: +lon * D2R, pop: +pop, d: 0, b: 0 });
+}
+const countries = window.COUNTRIES || {};
+
+// --- state ------------------------------------------------------------
+let here = null;           // {lat, lon} in degrees
+let heading = 0;           // degrees, 0 = north, clockwise
+let cone = 3;
+let byDistance = [];       // cities sorted by distance from `here`
+let compassOn = false;
+
+function setHere(lat, lon, label) {
+  here = { lat, lon };
+  const la = lat * D2R, lo = lon * D2R, cla = Math.cos(la), sla = Math.sin(la);
+  for (const c of cities) {
+    const dLon = c.lon - lo, ccl = Math.cos(c.lat), scl = Math.sin(c.lat);
+    // Haversine distance and initial great-circle bearing.
+    const h = Math.sin((c.lat - la) / 2) ** 2 + cla * ccl * Math.sin(dLon / 2) ** 2;
+    c.d = 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+    c.b = (Math.atan2(Math.sin(dLon) * ccl, cla * scl - sla * ccl * Math.cos(dLon)) * R2D + 360) % 360;
+  }
+  byDistance = cities.filter((c) => c.d > 0.5).sort((a, b) => a.d - b.d);
+  $("where").value = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  if (label) setStatus(label);
+  update();
+}
+
+const angDiff = (a, b) => ((a - b + 540) % 360) - 180;
+
+function inCone() {
+  const out = [];
+  for (const c of byDistance) {
+    if (Math.abs(angDiff(c.b, heading)) <= cone) {
+      out.push(c);
+      if (out.length >= 30) break;
+    }
+  }
+  return out;
+}
+
+const fmtKm = (d) => d < 10 ? d.toFixed(1) + " km" : Math.round(d).toLocaleString("en-US").replace(/,/g, " ") + " km";
+const COMPASS = ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"];
+const point = (deg) => COMPASS[Math.round(deg / 22.5) % 16];
+
+// --- rendering ----------------------------------------------------------
+let target = null, lastKey = "";
+function update() {
+  $("heading-label").textContent = `Pointing ${Math.round(heading)}° ${point(heading)}`;
+  if (!here) return;
+  const hits = inCone();
+  target = hits[0] || null;
+  const key = hits.map((c) => c.name + c.cc).join("|");
+  if (key !== lastKey) {
+    lastKey = key;
+    if (target) {
+      $("city").textContent = target.name;
+      $("country").textContent = countries[target.cc] || target.cc;
+    } else {
+      $("city").textContent = "Open water";
+      $("country").textContent = `No city within ±${cone}° of this line. Widen the cone.`;
+    }
+    const ol = $("beyond");
+    ol.replaceChildren(...hits.slice(1).map((c) => {
+      const li = document.createElement("li");
+      const a = document.createElement("span"), b = document.createElement("span");
+      a.textContent = `${c.name}, ${countries[c.cc] || c.cc}`;
+      b.textContent = fmtKm(c.d);
+      li.append(a, b);
+      return li;
+    }));
+  }
+  $("dist").textContent = target ? fmtKm(target.d) : "–";
+  $("brg").textContent = target ? `${target.b.toFixed(1)}°` : "–";
+  $("off").textContent = target ? `${angDiff(target.b, heading).toFixed(1)}°` : "–";
+  requestDraw();
+}
+
+const cv = $("cv"), ctx = cv.getContext("2d");
+let drawQueued = false;
+function requestDraw() {
+  if (!drawQueued) { drawQueued = true; requestAnimationFrame(draw); }
+}
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+// Radius is log-distance: 1 km at the centre, ~20 000 km (antipode) at the edge.
+const LOG_MIN = Math.log10(1), LOG_MAX = Math.log10(20040);
+function draw() {
+  drawQueued = false;
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const cx = w / 2, cy = (h - 14) / 2, rad = Math.max(40, Math.min(w, h - 14) / 2 - 18);
+  const rOf = (d) => rad * (Math.log10(Math.max(1, d)) - LOG_MIN) / (LOG_MAX - LOG_MIN);
+  const fg = css("--fg"), muted = css("--muted"), line = css("--line"), water = css("--water"), accent = css("--accent"), dot = css("--dot");
+
+  // Disc.
+  ctx.fillStyle = water;
+  ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.fill();
+
+  // Screen angle for a bearing, with the current heading pointing up.
+  const ang = (b) => (b - heading - 90) * D2R;
+
+  // Cone wedge out to the edge.
+  ctx.fillStyle = accent; ctx.globalAlpha = 0.14;
+  ctx.beginPath(); ctx.moveTo(cx, cy);
+  ctx.arc(cx, cy, rad, ang(heading - cone), ang(heading + cone)); ctx.closePath(); ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Distance rings.
+  ctx.strokeStyle = line; ctx.lineWidth = 1;
+  ctx.font = `400 10px ${css("--mono")}`; ctx.fillStyle = muted; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  for (const [d, lab] of [[10, "10"], [100, "100"], [1000, "1000"], [10000, "10 000 km"]]) {
+    const r = rOf(d);
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillText(lab, cx + 4, cy + r - 6); // straight down, behind you, clear of the pointing line
+  }
+
+  // Compass ticks and cardinal letters around the rim.
+  ctx.textAlign = "center";
+  for (let b = 0; b < 360; b += 10) {
+    const a = ang(b), major = b % 90 === 0;
+    const r1 = rad + 2, r2 = rad + (major ? 9 : 5);
+    ctx.strokeStyle = major ? fg : line;
+    ctx.beginPath(); ctx.moveTo(cx + r1 * Math.cos(a), cy + r1 * Math.sin(a)); ctx.lineTo(cx + r2 * Math.cos(a), cy + r2 * Math.sin(a)); ctx.stroke();
+  }
+  ctx.font = `800 13px ${css("--display")}`;
+  for (const [b, l] of [[0, "N"], [90, "E"], [180, "S"], [270, "W"]]) {
+    const a = ang(b), r = rad - 10;
+    ctx.fillStyle = b === 0 ? accent : muted;
+    ctx.fillText(l, cx + r * Math.cos(a), cy + r * Math.sin(a));
+  }
+
+  if (here) {
+    // Cities: draw biggest last so they sit on top.
+    ctx.fillStyle = dot;
+    for (let i = byDistance.length - 1; i >= 0; i--) {
+      const c = byDistance[i];
+      const r = rOf(c.d), a = ang(c.b);
+      const s = c.pop > 1e6 ? 2.2 : c.pop > 1e5 ? 1.5 : 1;
+      ctx.globalAlpha = c.pop > 1e5 ? 0.8 : 0.4;
+      ctx.fillRect(cx + r * Math.cos(a) - s / 2, cy + r * Math.sin(a) - s / 2, s, s);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Pointing line.
+  ctx.strokeStyle = accent; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx, cy - rad); ctx.stroke();
+
+  if (target) {
+    const r = rOf(target.d), a = ang(target.b);
+    const x = cx + r * Math.cos(a), y = cy + r * Math.sin(a);
+    ctx.lineWidth = 2; ctx.strokeStyle = accent;
+    ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = fg; ctx.font = `500 12px ${css("--display")}`;
+    ctx.textAlign = x > cx ? "right" : "left"; ctx.textBaseline = "middle";
+    ctx.fillText(target.name, x + (x > cx ? -11 : 11), y);
+  }
+
+  // You.
+  ctx.fillStyle = fg;
+  ctx.beginPath(); ctx.arc(cx, cy, 3.5, 0, Math.PI * 2); ctx.fill();
+}
+
+// --- drag to turn ---------------------------------------------------------
+let drag = null;
+const wrap = $("radar");
+wrap.addEventListener("pointerdown", (e) => {
+  if (compassOn) setCompass(false);
+  const r = wrap.getBoundingClientRect();
+  drag = { cx: r.left + r.width / 2, cy: r.top + (r.height - 14) / 2, last: null };
+  drag.last = Math.atan2(e.clientY - drag.cy, e.clientX - drag.cx) * R2D;
+  wrap.setPointerCapture(e.pointerId);
+});
+wrap.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  // Grab-and-rotate the disc: dragging the dial clockwise turns you anticlockwise.
+  const a = Math.atan2(e.clientY - drag.cy, e.clientX - drag.cx) * R2D;
+  heading = (heading - angDiff(a, drag.last) + 360) % 360;
+  drag.last = a;
+  update();
+});
+const endDrag = () => { drag = null; };
+wrap.addEventListener("pointerup", endDrag);
+wrap.addEventListener("pointercancel", endDrag);
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  const step = e.shiftKey ? 10 : 1;
+  if (e.key === "ArrowLeft") { heading = (heading - step + 360) % 360; update(); }
+  if (e.key === "ArrowRight") { heading = (heading + step) % 360; update(); }
+});
+
+// --- compass ------------------------------------------------------------
+function screenAngle() {
+  if (screen.orientation && typeof screen.orientation.angle === "number") return screen.orientation.angle;
+  return typeof window.orientation === "number" ? window.orientation : 0;
+}
+// Heading of the phone's back camera when held upright (W3C DeviceOrientation spec example).
+function backHeading(alpha, beta, gamma) {
+  const x = beta * D2R, y = gamma * D2R, z = alpha * D2R;
+  const cY = Math.cos(y), cZ = Math.cos(z), sX = Math.sin(x), sY = Math.sin(y), sZ = Math.sin(z);
+  const vx = -cZ * sY - sZ * sX * cY, vy = -sZ * sY + cZ * sX * cY;
+  let hd = Math.atan(vx / vy);
+  if (vy < 0) hd += Math.PI; else if (vx < 0) hd += 2 * Math.PI;
+  return hd * R2D;
+}
+let smooth = null;
+function onOrientation(e) {
+  let hd = null;
+  if (typeof e.webkitCompassHeading === "number" && !isNaN(e.webkitCompassHeading)) {
+    hd = e.webkitCompassHeading + screenAngle(); // iOS: already true-ish north, tilt-compensated
+  } else if (e.absolute !== false && typeof e.alpha === "number") {
+    // Flat: the top edge points. Upright: the camera points.
+    hd = Math.abs(e.beta) > 50 ? backHeading(e.alpha, e.beta, e.gamma || 0) : 360 - e.alpha + screenAngle();
+  }
+  if (hd == null) return;
+  hd = (hd + 360) % 360;
+  // Low-pass on the unit circle so 359° → 1° doesn't swing the long way round.
+  const v = [Math.cos(hd * D2R), Math.sin(hd * D2R)];
+  smooth = smooth ? [smooth[0] * 0.8 + v[0] * 0.2, smooth[1] * 0.8 + v[1] * 0.2] : v;
+  heading = (Math.atan2(smooth[1], smooth[0]) * R2D + 360) % 360;
+  gotCompass = true;
+  update();
+}
+let gotCompass = false;
+async function setCompass(on) {
+  if (on) {
+    const DOE = window.DeviceOrientationEvent;
+    if (!DOE) { setStatus("This browser has no compass access. Drag the dial instead.", true); return; }
+    if (typeof DOE.requestPermission === "function") {
+      try {
+        if (await DOE.requestPermission() !== "granted") { setStatus("Compass permission was declined. Drag the dial instead.", true); return; }
+      } catch { setStatus("Compass permission failed. Drag the dial instead.", true); return; }
+    }
+    smooth = null; gotCompass = false;
+    window.addEventListener("deviceorientationabsolute", onOrientation);
+    window.addEventListener("deviceorientation", onOrientation);
+    setTimeout(() => { if (compassOn && !gotCompass) setStatus("No compass readings yet. Try moving the phone in a figure 8, or drag the dial.", true); }, 3000);
+  } else {
+    window.removeEventListener("deviceorientationabsolute", onOrientation);
+    window.removeEventListener("deviceorientation", onOrientation);
+  }
+  compassOn = on;
+  $("compass").setAttribute("aria-pressed", String(on));
+  $("hint").textContent = on ? "Point the top of the phone (or the camera, held upright) · drag to stop" : "Drag around the dial to turn · or use the compass";
+}
+$("compass").addEventListener("click", () => setCompass(!compassOn));
+
+// --- location -------------------------------------------------------------
+function setStatus(msg, warn) { $("status").textContent = msg; $("status").classList.toggle("warn", !!warn); }
+let watchId = null;
+function locate() {
+  if (!navigator.geolocation) { setStatus("No location access here. Type your lat, lon above.", true); return; }
+  setStatus("Asking for your location…");
+  if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = navigator.geolocation.watchPosition((p) => {
+    const { latitude: lat, longitude: lon, accuracy } = p.coords;
+    const label = `Live GPS fix ±${Math.round(accuracy)} m · ${new Date(p.timestamp).toLocaleTimeString()}`;
+    // Only redo the 34k-city sweep when we've moved a few hundred metres.
+    if (!here || Math.abs(here.lat - lat) + Math.abs(here.lon - lon) > 0.003) setHere(lat, lon, label);
+    else setStatus(label);
+  }, (err) => {
+    setStatus(`Location unavailable (${err.message || "denied"}). Showing ${SAMPLE.label}; type your lat, lon to change it.`, true);
+  }, { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+}
+$("locate").addEventListener("click", locate);
+function setFromInput() {
+  const m = $("where").value.match(/(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)/);
+  if (!m || Math.abs(+m[1]) > 90 || Math.abs(+m[2]) > 180) { setStatus("Type a position like 36.20, 133.33", true); return; }
+  if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+  setHere(+m[1], +m[2], "Using the position you typed.");
+}
+$("set-where").addEventListener("click", setFromInput);
+$("where").addEventListener("keydown", (e) => { if (e.key === "Enter") setFromInput(); });
+$("cone").addEventListener("input", (e) => { cone = +e.target.value; $("cone-val").textContent = cone; lastKey = ""; update(); });
+
+new ResizeObserver(requestDraw).observe(wrap);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", requestDraw);
+
+// Start from the sample so the dial is never empty, then try for a real fix.
+setHere(SAMPLE.lat, SAMPLE.lon, `Showing ${SAMPLE.label} until GPS answers.`);
+locate();
+</script>
+</body>
+</html>
